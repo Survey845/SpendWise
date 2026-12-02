@@ -2,6 +2,7 @@ package com.expensetracker.web;
 
 import com.expensetracker.model.User;
 import com.expensetracker.service.AuthService;
+import com.expensetracker.service.SupabaseAuthClient;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -24,10 +25,13 @@ public class AuthController {
 
     private final AuthService authService;
     private final SecurityContextRepository securityContextRepository;
+    private final SupabaseAuthClient supabaseAuth;
 
-    public AuthController(AuthService authService, SecurityContextRepository securityContextRepository) {
+    public AuthController(AuthService authService, SecurityContextRepository securityContextRepository,
+                          SupabaseAuthClient supabaseAuth) {
         this.authService = authService;
         this.securityContextRepository = securityContextRepository;
+        this.supabaseAuth = supabaseAuth;
     }
 
     public record AuthRequest(String email, String password) { }
@@ -37,7 +41,11 @@ public class AuthController {
     @PostMapping("/register")
     public Map<String, Object> register(@RequestBody AuthRequest req) {
         String email = authService.register(req.email(), req.password());
-        return Map.of("email", email, "message", "Verification code sent to " + email);
+        String verificationType = supabaseAuth.isEnabled() ? "link" : "otp";
+        String msg = supabaseAuth.isEnabled()
+                ? "Confirmation link sent to " + email
+                : "Verification code sent to " + email;
+        return Map.of("email", email, "verificationType", verificationType, "message", msg);
     }
 
     @PostMapping("/verify-otp")
@@ -87,8 +95,9 @@ public class AuthController {
 
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<Map<String, Object>> handleUnverified(IllegalStateException e) {
+        String verificationType = supabaseAuth.isEnabled() ? "link" : "otp";
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(Map.of("error", e.getMessage(), "needsVerification", true));
+                .body(Map.of("error", e.getMessage(), "needsVerification", true, "verificationType", verificationType));
     }
 
     private void establishSession(User user, HttpServletRequest request, HttpServletResponse response) {

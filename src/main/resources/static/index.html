@@ -554,13 +554,23 @@
 
     <form id="registerForm" hidden>
       <h1>Create account</h1>
-      <p class="auth-sub">We'll send a 6-digit verification code to your email.</p>
+      <p class="auth-sub">We'll send a verification email to confirm your address.</p>
       <label for="regEmail">Email</label>
       <input id="regEmail" type="email" autocomplete="email" placeholder="you@example.com" required>
       <label for="regPassword">Password (min 6 characters)</label>
       <input id="regPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Choose a password" required>
-      <button type="submit" class="btn">Send verification code</button>
+      <button type="submit" class="btn">Create account</button>
     </form>
+
+    <div id="verifyLinkView" hidden>
+      <h1>Check your inbox</h1>
+      <p class="auth-sub">We sent a confirmation link to <b id="linkEmailLabel"></b>. Click the link in your email to verify your account, then sign in.</p>
+      <button type="button" class="btn" id="goToLoginBtn">Go to Sign in</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <button type="button" class="auth-link" id="resendLinkBtn">Resend verification email</button>
+        <button type="button" class="auth-link" id="linkBackBtn">Use another email</button>
+      </div>
+    </div>
 
     <form id="otpForm" hidden>
       <h1>Verify your email</h1>
@@ -749,7 +759,8 @@ function showAuthStep(step){
   $("loginForm").hidden = step !== "login";
   $("registerForm").hidden = step !== "register";
   $("otpForm").hidden = step !== "otp";
-  $("authTabs").hidden = step === "otp";
+  $("verifyLinkView").hidden = step !== "link";
+  $("authTabs").hidden = step === "otp" || step === "link";
   document.querySelectorAll("[data-auth-tab]").forEach(b => b.classList.toggle("active", b.dataset.authTab === step));
 }
 
@@ -979,8 +990,13 @@ async function boot(){
         const msg = (err && err.error) || "Check your credentials";
         if (err && err.needsVerification){
           pendingOtpEmail = email;
-          $("otpEmailLabel").textContent = email;
-          showAuthStep("otp");
+          if (err.verificationType === "link"){
+            $("linkEmailLabel").textContent = email;
+            showAuthStep("link");
+          } else {
+            $("otpEmailLabel").textContent = email;
+            showAuthStep("otp");
+          }
         }
         setAuthError(msg);
         toast("Sign in failed", msg, true);
@@ -992,14 +1008,20 @@ async function boot(){
     e.preventDefault();
     const email = $("regEmail").value.trim();
     const password = $("regPassword").value;
-    await withSubmitBusy($("registerForm"), "Sending code…", async () => {
+    await withSubmitBusy($("registerForm"), "Creating account…", async () => {
       try {
         const res = await jsend("/api/auth/register", "POST", {email, password});
         pendingOtpEmail = res.email;
-        $("otpEmailLabel").textContent = res.email;
-        $("otpCode").value = "";
-        showAuthStep("otp");
-        toast("Code sent", "Check your email for the 6-digit OTP");
+        if (res.verificationType === "link"){
+          $("linkEmailLabel").textContent = res.email;
+          showAuthStep("link");
+          toast("Verification email sent", "Click the link in your inbox, then sign in");
+        } else {
+          $("otpEmailLabel").textContent = res.email;
+          $("otpCode").value = "";
+          showAuthStep("otp");
+          toast("Code sent", "Check your email for the 6-digit OTP");
+        }
       } catch(err){
         const msg = (err && err.error) || "Could not register";
         setAuthError(msg);
@@ -1037,6 +1059,19 @@ async function boot(){
   };
 
   $("backToAuthBtn").onclick = () => showAuthStep("login");
+  $("goToLoginBtn").onclick = () => {
+    $("loginEmail").value = pendingOtpEmail;
+    showAuthStep("login");
+  };
+  $("linkBackBtn").onclick = () => showAuthStep("register");
+  $("resendLinkBtn").onclick = async () => {
+    try {
+      await jsend("/api/auth/resend-otp", "POST", {email: pendingOtpEmail});
+      toast("Email resent", "Check your inbox for the confirmation link");
+    } catch(err){
+      toast("Couldn't resend", (err && err.error) || "Failed", true);
+    }
+  };
 
   $("logoutBtn").onclick = async () => {
     await jsend("/api/auth/logout", "POST");
