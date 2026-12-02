@@ -18,11 +18,13 @@ import java.time.Duration;
 public class EmailService {
 
     private static final Logger log = LoggerFactory.getLogger(EmailService.class);
+    private static final URI BREVO_ENDPOINT = URI.create("https://api.brevo.com/v3/smtp/email");
     private static final URI RESEND_ENDPOINT = URI.create("https://api.resend.com/emails");
 
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
     private final String mailHost;
     private final String mailPassword;
+    private final String brevoApiKey;
     private final String resendApiKey;
     private final String fromAddress;
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -32,21 +34,28 @@ public class EmailService {
     public EmailService(ObjectProvider<JavaMailSender> mailSenderProvider,
                         @Value("${spring.mail.host:}") String mailHost,
                         @Value("${spring.mail.password:}") String mailPassword,
+                        @Value("${app.brevo.api-key:}") String brevoApiKey,
                         @Value("${app.resend.api-key:}") String resendApiKey,
                         @Value("${app.mail.from:no-reply@spendwise.app}") String fromAddress) {
         this.mailSenderProvider = mailSenderProvider;
         this.mailHost = mailHost;
         this.mailPassword = mailPassword;
+        this.brevoApiKey = brevoApiKey;
         this.resendApiKey = resendApiKey;
         this.fromAddress = fromAddress;
     }
 
     /**
-     * Sends the 6-digit OTP via Resend HTTPS API (if a Resend API key is configured),
-     * via SMTP when spring.mail.host is set, or logs it in local dev mode.
+     * Sends the 6-digit OTP via Brevo HTTPS API, Resend HTTPS API, SMTP, or local dev console log.
      */
     public void sendOtp(String toEmail, String otp) {
-        String effectiveResendKey = resolveResendKey();
+        String effectiveBrevoKey = resolveKey(brevoApiKey, "xkeysib-");
+        if (effectiveBrevoKey != null) {
+            sendViaBrevoApi(effectiveBrevoKey, toEmail, otp);
+            return;
+        }
+
+        String effectiveResendKey = resolveKey(resendApiKey, "re_");
         if (effectiveResendKey != null) {
             sendViaResendApi(effectiveResendKey, toEmail, otp);
             return;
@@ -71,14 +80,31 @@ public class EmailService {
         }
     }
 
-    private String resolveResendKey() {
-        if (resendApiKey != null && !resendApiKey.isBlank()) {
-            return resendApiKey.trim();
+    private String resolveKey(String explicitKey, String passwordPrefix) {
+        if (explicitKey != null && !explicitKey.isBlank()) {
+            return explicitKey.trim();
         }
-        if (mailPassword != null && mailPassword.trim().startsWith("re_")) {
+        if (mailPassword != null && mailPassword.trim().startsWith(passwordPrefix)) {
             return mailPassword.trim();
         }
         return null;
+    }
+
+    private void sendViaBrevoApi(String apiKey, String toEmail, String otp) {
+        String senderEmail = extractEmail(fromAddress);
+        String payload = """
+                {"sender":{"name":"Spendwise","email":"%s"},"to":[{"email":"%s"}],"subject":"Your Spendwise verification code: %s","textContent":"Your Spendwise verification code is: %s\\n\\nIt expires in 10 minutes."}
+                """.formatted(escapeJson(senderEmail), escapeJson(toEmail), otp, otp);
+
+        HttpRequest request = HttpRequest.newBuilder(BREVO_ENDPOINT)
+                .timeout(Duration.ofSeconds(10))
+                .header("api-key", apiKey)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(payload))
+                .build();
+
+        sendHttpEmail("Brevo", request, toEmail);
     }
 
     private void sendViaResendApi(String apiKey, String toEmail, String otp) {
@@ -93,20 +119,33 @@ public class EmailService {
                 .POST(HttpRequest.BodyPublishers.ofString(payload))
                 .build();
 
+        sendHttpEmail("Resend", request, toEmail);
+    }
+
+    private void sendHttpEmail(String provider, HttpRequest request, String toEmail) {
         try {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                log.info("Sent OTP email via Resend API to {}", toEmail);
+                log.info("Sent OTP email via {} API to {}", provider, toEmail);
                 return;
             }
-            log.error("Resend API error ({}): {}", response.statusCode(), response.body());
-            throw new IllegalArgumentException("Email delivery failed (" + response.statusCode() + "): " + response.body());
+            log.error("{} API error ({}): {}", provider, response.statusCode(), response.body());
+            throw new IllegalArgumentException(provider + " email error (" + response.statusCode() + "): " + response.body());
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
-            log.error("Resend API request failed for {}: {}", toEmail, e.getMessage());
-            throw new IllegalArgumentException("Could not reach email service: " + e.getMessage());
+            log.error("{} API request failed for {}: {}", provider, toEmail, e.getMessage());
+            throw new IllegalArgumentException("Could not reach " + provider + " email service: " + e.getMessage());
         }
+    }
+
+    private String extractEmail(String raw) {
+        int lt = raw.indexOf('<');
+        int gt = raw.indexOf('>');
+        if (lt >= 0 && gt > lt) {
+            return raw.substring(lt + 1, gt).trim();
+        }
+        return raw.trim();
     }
 
     private String escapeJson(String s) {
