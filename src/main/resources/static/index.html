@@ -472,6 +472,16 @@
     cursor:pointer;margin-top:12px;
   }
   .auth-link:hover{text-decoration:underline}
+  .auth-error{
+    margin-bottom:14px;
+    padding:10px 12px;
+    border-radius:10px;
+    border:1px solid var(--over);
+    background:var(--over-soft);
+    color:var(--over);
+    font-size:13px;
+    font-weight:500;
+  }
   .user-pill{
     height:32px;
     display:inline-flex;
@@ -529,6 +539,8 @@
       <button type="button" class="auth-tab active" data-auth-tab="login">Sign in</button>
       <button type="button" class="auth-tab" data-auth-tab="register">Create account</button>
     </div>
+
+    <div class="auth-error" id="authError" role="alert" hidden></div>
 
     <form id="loginForm">
       <h1>Welcome back</h1>
@@ -732,11 +744,31 @@ async function loadInit(){
 let pendingOtpEmail = "";
 
 function showAuthStep(step){
+  $("authError").hidden = true;
+  $("authError").textContent = "";
   $("loginForm").hidden = step !== "login";
   $("registerForm").hidden = step !== "register";
   $("otpForm").hidden = step !== "otp";
   $("authTabs").hidden = step === "otp";
   document.querySelectorAll("[data-auth-tab]").forEach(b => b.classList.toggle("active", b.dataset.authTab === step));
+}
+
+function setAuthError(msg){
+  $("authError").textContent = msg || "";
+  $("authError").hidden = !msg;
+}
+
+async function withSubmitBusy(form, busyLabel, fn){
+  const btn = form.querySelector('button[type="submit"]');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = busyLabel;
+  setAuthError("");
+  try { return await fn(); }
+  finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
 }
 
 function setSignedInUI(email){
@@ -936,50 +968,62 @@ async function boot(){
     e.preventDefault();
     const email = $("loginEmail").value.trim();
     const password = $("loginPassword").value;
-    try {
-      const res = await jsend("/api/auth/login", "POST", {email, password});
-      $("loginPassword").value = "";
-      setSignedInUI(res.email);
-      await refresh();
-    } catch(err){
-      if (err && err.needsVerification){
-        pendingOtpEmail = email;
-        $("otpEmailLabel").textContent = email;
-        showAuthStep("otp");
+    await withSubmitBusy($("loginForm"), "Signing in…", async () => {
+      try {
+        const res = await jsend("/api/auth/login", "POST", {email, password});
+        $("loginPassword").value = "";
+        setSignedInUI(res.email);
+        await refresh();
+      } catch(err){
+        const msg = (err && err.error) || "Check your credentials";
+        if (err && err.needsVerification){
+          pendingOtpEmail = email;
+          $("otpEmailLabel").textContent = email;
+          showAuthStep("otp");
+        }
+        setAuthError(msg);
+        toast("Sign in failed", msg, true);
       }
-      toast("Sign in failed", (err && err.error) || "Check your credentials", true);
-    }
+    });
   });
 
   $("registerForm").addEventListener("submit", async e => {
     e.preventDefault();
     const email = $("regEmail").value.trim();
     const password = $("regPassword").value;
-    try {
-      const res = await jsend("/api/auth/register", "POST", {email, password});
-      pendingOtpEmail = res.email;
-      $("otpEmailLabel").textContent = res.email;
-      $("otpCode").value = "";
-      showAuthStep("otp");
-      toast("Code sent", "Check your email for the 6-digit OTP");
-    } catch(err){
-      toast("Registration failed", (err && err.error) || "Could not register", true);
-    }
+    await withSubmitBusy($("registerForm"), "Sending code…", async () => {
+      try {
+        const res = await jsend("/api/auth/register", "POST", {email, password});
+        pendingOtpEmail = res.email;
+        $("otpEmailLabel").textContent = res.email;
+        $("otpCode").value = "";
+        showAuthStep("otp");
+        toast("Code sent", "Check your email for the 6-digit OTP");
+      } catch(err){
+        const msg = (err && err.error) || "Could not register";
+        setAuthError(msg);
+        toast("Registration failed", msg, true);
+      }
+    });
   });
 
   $("otpForm").addEventListener("submit", async e => {
     e.preventDefault();
     const otp = $("otpCode").value.trim();
-    try {
-      const res = await jsend("/api/auth/verify-otp", "POST", {email: pendingOtpEmail, otp});
-      $("otpCode").value = "";
-      $("regPassword").value = "";
-      setSignedInUI(res.email);
-      toast("Verified", "Welcome to Spendwise");
-      await refresh();
-    } catch(err){
-      toast("Verification failed", (err && err.error) || "Invalid code", true);
-    }
+    await withSubmitBusy($("otpForm"), "Verifying…", async () => {
+      try {
+        const res = await jsend("/api/auth/verify-otp", "POST", {email: pendingOtpEmail, otp});
+        $("otpCode").value = "";
+        $("regPassword").value = "";
+        setSignedInUI(res.email);
+        toast("Verified", "Welcome to Spendwise");
+        await refresh();
+      } catch(err){
+        const msg = (err && err.error) || "Invalid code";
+        setAuthError(msg);
+        toast("Verification failed", msg, true);
+      }
+    });
   });
 
   $("resendOtpBtn").onclick = async () => {
