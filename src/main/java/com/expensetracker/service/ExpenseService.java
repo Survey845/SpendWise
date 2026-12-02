@@ -2,6 +2,7 @@ package com.expensetracker.service;
 
 import com.expensetracker.dto.ExpenseRequest;
 import com.expensetracker.model.Expense;
+import com.expensetracker.model.User;
 import com.expensetracker.repository.ExpenseRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,7 +22,7 @@ public class ExpenseService {
     }
 
     @Transactional
-    public Expense add(ExpenseRequest req) {
+    public Expense add(User user, ExpenseRequest req) {
         if (req.getAmount() == null || req.getAmount().signum() <= 0)
             throw new IllegalArgumentException("Amount must be greater than zero");
         if (req.getCategory() == null)
@@ -31,20 +32,21 @@ public class ExpenseService {
                 ? "(no description)" : req.getDescription().trim();
         LocalDate date = (req.getSpentOn() == null) ? LocalDate.now() : req.getSpentOn();
 
-        Expense saved = expenseRepo.save(new Expense(description, req.getAmount(), req.getCategory(), date));
-        auditService.recordAsync("Added expense #" + saved.getId() + " " + saved.getCategory() + " " + saved.getAmount());
+        Expense saved = expenseRepo.save(new Expense(user, description, req.getAmount(), req.getCategory(), date));
+        auditService.recordAsync("Added expense #" + saved.getId() + " for " + user.getEmail()
+                + " " + saved.getCategory() + " " + saved.getAmount());
         return saved;
     }
 
-    public List<Expense> recent() {
-        return expenseRepo.findTop100ByOrderBySpentOnDescIdDesc();
+    public List<Expense> recent(User user) {
+        return expenseRepo.findTop100ByUserOrderBySpentOnDescIdDesc(user);
     }
 
     @Transactional
-    public void delete(Long id) {
-        if (!expenseRepo.existsById(id))
+    public void delete(User user, Long id) {
+        if (!expenseRepo.existsByIdAndUser(id, user))
             throw new IllegalArgumentException("Expense not found: " + id);
-        expenseRepo.deleteById(id);
-        auditService.recordAsync("Deleted expense #" + id);
+        expenseRepo.deleteByIdAndUser(id, user);
+        auditService.recordAsync("Deleted expense #" + id + " for " + user.getEmail());
     }
 }

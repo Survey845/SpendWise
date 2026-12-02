@@ -5,6 +5,7 @@ import com.expensetracker.dto.CategoryTotal;
 import com.expensetracker.dto.DashboardSummary;
 import com.expensetracker.model.Budget;
 import com.expensetracker.model.Category;
+import com.expensetracker.model.User;
 import com.expensetracker.repository.BudgetRepository;
 import com.expensetracker.repository.ExpenseRepository;
 import org.springframework.stereotype.Service;
@@ -16,8 +17,8 @@ import java.time.format.TextStyle;
 import java.util.*;
 
 /**
- * Builds the dashboard: month-to-date total, per-category breakdown (SQL GROUP BY),
- * budget comparison, and the top category. Categories are sorted by spend (a simple sort/DSA step).
+ * Builds the dashboard for a specific user: month-to-date total, per-category breakdown (SQL GROUP BY),
+ * budget comparison, and the top category.
  */
 @Service
 public class DashboardService {
@@ -30,20 +31,20 @@ public class DashboardService {
         this.budgetRepo = budgetRepo;
     }
 
-    public DashboardSummary summary() {
+    public DashboardSummary summary(User user) {
         LocalDate today = LocalDate.now();
         LocalDate first = today.withDayOfMonth(1);
 
-        BigDecimal spentMonth = expenseRepo.sumBetween(first, today);
-        BigDecimal allTime = expenseRepo.sumAll();
-        long count = expenseRepo.countBySpentOnBetween(first, today);
+        BigDecimal spentMonth = expenseRepo.sumBetween(user, first, today);
+        BigDecimal allTime = expenseRepo.sumAll(user);
+        long count = expenseRepo.countByUserAndSpentOnBetween(user, first, today);
 
         Map<Category, BigDecimal> spentByCat = new HashMap<>();
-        for (CategoryTotal ct : expenseRepo.totalsByCategoryBetween(first, today))
+        for (CategoryTotal ct : expenseRepo.totalsByCategoryBetween(user, first, today))
             spentByCat.put(ct.getCategory(), ct.getTotal());
 
         Map<Category, BigDecimal> limits = new HashMap<>();
-        for (Budget b : budgetRepo.findAll())
+        for (Budget b : budgetRepo.findAllByUser(user))
             limits.put(b.getCategory(), b.getMonthlyLimit());
 
         Set<Category> cats = new LinkedHashSet<>();
@@ -63,7 +64,6 @@ public class DashboardService {
             }
             list.add(new CategorySummary(c, spent, limit, percent, over));
         }
-        // sort by amount spent, highest first
         list.sort((a, b) -> b.getSpent().compareTo(a.getSpent()));
 
         Category top = (!list.isEmpty() && list.get(0).getSpent().signum() > 0)

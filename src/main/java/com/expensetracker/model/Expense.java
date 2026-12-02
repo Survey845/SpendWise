@@ -1,16 +1,23 @@
 package com.expensetracker.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
+@Table(name = "expenses")
 public class Expense {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @ManyToOne(optional = false, fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
+    @JsonIgnore
+    private User user;
 
     private String description;
     private BigDecimal amount;          // money -> BigDecimal, never double
@@ -23,13 +30,17 @@ public class Expense {
 
     public Expense() { }
 
-    public Expense(String description, BigDecimal amount, Category category, LocalDate spentOn) {
+    public Expense(User user, String description, BigDecimal amount, Category category, LocalDate spentOn) {
+        this.user = user;
         this.description = description;
         this.amount = amount;
         this.category = category;
         this.spentOn = spentOn;
         this.createdAt = LocalDateTime.now();
     }
+
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
