@@ -930,6 +930,7 @@ function setupDialogs(){
 }
 
 async function boot(){
+  $("monthLabel").textContent = monthName();
   await loadInit();
   renderCats();
   setupDialogs();
