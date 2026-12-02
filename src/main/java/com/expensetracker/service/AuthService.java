@@ -25,14 +25,17 @@ public class AuthService {
     private final EmailOtpRepository otpRepo;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
+    private final SupabaseAuthClient supabaseAuth;
     private final SecureRandom random = new SecureRandom();
 
     public AuthService(UserRepository userRepo, EmailOtpRepository otpRepo,
-                       PasswordEncoder passwordEncoder, EmailService emailService) {
+                       PasswordEncoder passwordEncoder, EmailService emailService,
+                       SupabaseAuthClient supabaseAuth) {
         this.userRepo = userRepo;
         this.otpRepo = otpRepo;
         this.passwordEncoder = passwordEncoder;
         this.emailService = emailService;
+        this.supabaseAuth = supabaseAuth;
     }
 
     @Transactional
@@ -40,6 +43,12 @@ public class AuthService {
         String email = normalizeEmail(rawEmail);
         if (rawPassword == null || rawPassword.length() < 6) {
             throw new IllegalArgumentException("Password must be at least 6 characters");
+        }
+
+        if (supabaseAuth.isEnabled()) {
+            supabaseAuth.signUp(email, rawPassword);
+            ensureLocalUser(email, rawPassword, false);
+            return email;
         }
 
         User user = userRepo.findByEmailIgnoreCase(email).orElse(null);
@@ -64,6 +73,11 @@ public class AuthService {
         String email = normalizeEmail(rawEmail);
         if (rawOtp == null || rawOtp.isBlank()) {
             throw new IllegalArgumentException("Verification code is required");
+        }
+
+        if (supabaseAuth.isEnabled()) {
+            supabaseAuth.verifySignupOtp(email, rawOtp.trim());
+            return ensureLocalUser(email, "", true);
         }
 
         User user = userRepo.findByEmailIgnoreCase(email)
@@ -95,6 +109,11 @@ public class AuthService {
     @Transactional
     public String resendOtp(String rawEmail) {
         String email = normalizeEmail(rawEmail);
+        if (supabaseAuth.isEnabled()) {
+            supabaseAuth.resendSignupOtp(email);
+            return email;
+        }
+
         User user = userRepo.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new IllegalArgumentException("Account not found"));
         if (user.isVerified()) {
@@ -104,11 +123,18 @@ public class AuthService {
         return email;
     }
 
+    @Transactional
     public User authenticate(String rawEmail, String rawPassword) {
         String email = normalizeEmail(rawEmail);
         if (rawPassword == null || rawPassword.isEmpty()) {
             throw new IllegalArgumentException("Password is required");
         }
+
+        if (supabaseAuth.isEnabled()) {
+            supabaseAuth.signInWithPassword(email, rawPassword);
+            return ensureLocalUser(email, rawPassword, true);
+        }
+
         User user = userRepo.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid email or password"));
         if (!passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
@@ -126,6 +152,17 @@ public class AuthService {
         }
         return userRepo.findByEmailIgnoreCase(auth.getName())
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
+    }
+
+    private User ensureLocalUser(String email, String rawPassword, boolean verified) {
+        User user = userRepo.findByEmailIgnoreCase(email).orElse(null);
+        if (user == null) {
+            user = new User(email, passwordEncoder.encode(rawPassword == null ? "" : rawPassword));
+        }
+        if (verified && !user.isVerified()) {
+            user.setVerified(true);
+        }
+        return userRepo.save(user);
     }
 
     private void issueOtp(String email) {
@@ -154,4 +191,3 @@ public class AuthService {
         return email;
     }
 }
-
